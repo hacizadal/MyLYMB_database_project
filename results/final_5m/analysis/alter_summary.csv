@@ -1,0 +1,22 @@
+change,algorithm,runs,successes,failures,expected_rejections,unexpected_failures,stddev_s,p25_s,p75_s,mean_s,median_s,min_s,max_s,first_error
+add-index,default,3,3,0,0,0,0.2583047295992338,2.926,3.175,3.0703333333333336,2.991,2.861,3.359,
+add-index,blocking,3,3,0,0,0,0.758567289917864,10.693,11.4515,11.069333333333333,11.081,10.305,11.822,
+add-index,copy,3,3,0,0,0,0.07600219295081762,9.717500000000001,9.79,9.760333333333334,9.734,9.701,9.846,
+add-index,copy-shared,3,3,0,0,0,3.7559238987675636,11.221499999999999,14.8875,13.290333333333335,12.347,10.096,17.428,
+add-index,inplace,3,3,0,0,0,0.016010413278030457,2.7685,2.7845,2.7763333333333335,2.777,2.76,2.792,
+add-index,nocopy,3,3,0,0,0,0.02179449471770341,2.7515,2.7715,2.7590000000000003,2.769,2.734,2.774,
+add-index,instant,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=INSTANT is not supported. Reason: ADD INDEX. Try ALGORITHM=NOCOPY')"
+change-type,default,3,3,0,0,0,3.137618683014238,9.9075,12.6755,11.717999999999998,10.012,9.803,15.339,
+change-type,blocking,3,3,0,0,0,0.0811315803699971,8.0065,8.08,8.033333333333333,8.073,7.94,8.087,
+change-type,copy,3,3,0,0,0,0.0641170804076419,7.593999999999999,7.6505,7.631,7.596,7.592,7.705,
+change-type,copy-shared,3,3,0,0,0,0.14262655199272478,7.898,8.0385,7.975333333333334,7.947,7.849,8.13,
+change-type,inplace,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=INPLACE is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY')"
+change-type,nocopy,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=NOCOPY is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY')"
+change-type,instant,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=INSTANT is not supported. Reason: Cannot change column type. Try ALGORITHM=COPY')"
+add-fk,default,3,3,0,0,0,0.24956562263260462,22.9205,23.147,23.063999999999997,22.943,22.898,23.351,
+add-fk,blocking,3,3,0,0,0,0.193887424381607,23.158,23.3485,23.263666666666666,23.222,23.094,23.475,
+add-fk,copy,3,3,0,0,0,0.07595612768785263,22.962,23.031,23.005666666666666,22.969,22.955,23.093,
+add-fk,copy-shared,3,3,0,0,0,0.2927905963881586,22.7985,23.0895,22.953333333333333,22.916,22.681,23.263,
+add-fk,inplace,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=INPLACE is not supported. Reason: Adding foreign keys needs foreign_key_checks=OFF. Try ALGORITHM=COPY')"
+add-fk,nocopy,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=NOCOPY is not supported. Reason: Adding foreign keys needs foreign_key_checks=OFF. Try ALGORITHM=COPY')"
+add-fk,instant,3,0,3,3,0,,,,,,,,"(1846, 'ALGORITHM=INSTANT is not supported. Reason: Adding foreign keys needs foreign_key_checks=OFF. Try ALGORITHM=COPY')"

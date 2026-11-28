@@ -1,0 +1,12 @@
+timestamp_utc,alter_state,progress_pct,waiting_sessions
+2026-11-28T20:54:26.731+00:00,altering table,0.0,0
+2026-11-28T20:54:26.989+00:00,altering table,0.0,0
+2026-11-28T20:54:27.266+00:00,altering table,0.0,0
+2026-11-28T20:54:27.522+00:00,altering table,0.0,0
+2026-11-28T20:54:27.784+00:00,altering table,0.0,0
+2026-11-28T20:54:28.047+00:00,altering table,0.0,0
+2026-11-28T20:54:28.390+00:00,altering table,0.0,0
+2026-11-28T20:54:28.653+00:00,altering table,0.0,0
+2026-11-28T20:54:28.919+00:00,altering table,0.0,0
+2026-11-28T20:54:29.182+00:00,altering table,0.0,0
+2026-11-28T20:54:29.446+00:00,Committing alter table to storage engine,0.0,0

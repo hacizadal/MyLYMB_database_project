@@ -1,0 +1,12 @@
+timestamp_utc,alter_state,progress_pct,waiting_sessions
+2026-11-28T21:00:32.143+00:00,altering table,0.0,0
+2026-11-28T21:00:32.397+00:00,altering table,0.0,0
+2026-11-28T21:00:32.660+00:00,altering table,0.0,0
+2026-11-28T21:00:32.922+00:00,altering table,0.0,0
+2026-11-28T21:00:33.185+00:00,altering table,0.0,0
+2026-11-28T21:00:33.449+00:00,altering table,0.0,0
+2026-11-28T21:00:33.713+00:00,altering table,0.0,0
+2026-11-28T21:00:33.982+00:00,altering table,0.0,0
+2026-11-28T21:00:34.239+00:00,altering table,0.0,0
+2026-11-28T21:00:34.503+00:00,altering table,0.0,0
+2026-11-28T21:00:34.771+00:00,altering table,0.0,0
