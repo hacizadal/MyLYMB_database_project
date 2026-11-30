@@ -65,9 +65,3 @@ re-checked on 11.4.
 
 The full-matrix run is described in the README (Results) and stored in `results/validation_sandbox_mariadb10.11/`.
 
-## Observed on MariaDB 11.4.9 (full matrix, 1,000,000 rows)
-
-`ALGORITHM=COPY, LOCK=NONE` succeeded for all 7 changes, including add-fk with `foreign_key_checks=1`. The refusals left
-on 11.4 are the ones a copy-free algorithm cannot do: change-type and widen-column-rebuild (`Cannot change column type`),
-add-fk with checks ON for INPLACE/NOCOPY, and INSTANT for anything that adds an index. Full tables: README §14.2;
-data: `results/sandbox_mariadb11.4_1M/`.

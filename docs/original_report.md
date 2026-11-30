@@ -15,7 +15,7 @@ every such request is refused with error 1846 (see [14.3](#144-pipeline-validati
 > **Status (2026-11-16).** Team-reported MariaDB 11.4.13 runs include a 1,000-row
 > compatibility smoke test (42 cases) and a **100,000-row repeated benchmark**
 > (126 ALTER requests, 102 successes, 24 expected error-1846 rejections).
-> [The 100k results](../results/sweep_20261116_145509_console/README.md) are
+> The 100k results are
 > transcribed from the supplied terminal output. The original 126-run workload CSVs
 > were not provided; a separate focused 8-run workload dataset is now included,
 > but its short ALTER windows limit latency conclusions.
@@ -32,8 +32,6 @@ concurrent writes wait, and which combinations MariaDB refuses. Answer in [15. F
 
 ## Latest MariaDB 11.4 evidence and Windows Git Bash notes
 
-* [11.4.13 repeated 100k-row results (126 console-observed runs)](../results/sweep_20261116_145509_console/README.md), [CSV summary](../results/sweep_20261116_145509_console/console_alter_summary.csv), and [chart](../results/sweep_20261116_145509_console/console_duration_comparison.png).
-* [11.4.13 initial 1k-row smoke-test observations](11_4_results_and_next_steps.md).
 * For Windows Git Bash: `source .venv/Scripts/activate`, then `bash sweep.sh --rows 1000 --repeats 1`. The runner now uses the active virtual environment by default; `PYTHON=python bash sweep.sh ...` is also supported.
 * `analysis/classified_alter_results.csv` distinguishes **successful ALTER**, **expected error 1846**, and **unexpected failure** without altering the raw CSV. A rejected algorithm is not a successful migration.
 * For a research-grade comparison, use `bash sweep.sh --rows 100000 --repeats 3`, record machine specifications, and inspect the workload latency sample counts before drawing conclusions.
@@ -100,7 +98,7 @@ design: it was missing from the original repository.
 
 ## 7. Experiments
 
-Defined in [`experiments.py`](experiments.py); details in [`docs/experiments.md`](experiments.md).
+Defined in [`experiments.py`](../experiments.py); details in [`docs/experiments.md`](experiments.md).
 
 | Experiment | Table | SQL | Description |
 |---|---|---|---|
@@ -114,7 +112,7 @@ Defined in [`experiments.py`](experiments.py); details in [`docs/experiments.md`
 
 `foreign_key_checks` is a **session setting, not an algorithm**; that is why add-fk with checks off is a
 separate *change* (recorded in the `session_config` CSV column) and not an algorithm called "inplace-checksoff".
-Manual SQL versions of the add-fk scenarios are in [`tests/add-fk/`](tests/add-fk/README.md).
+Manual SQL versions of the add-fk scenarios are in [`tests/add-fk/`](../tests/add-fk/README.md).
 
 ## 8. Algorithms
 
@@ -213,7 +211,7 @@ A future 3-repetition Docker benchmark would provide a stronger comparison.
 
 ## 9. Workload
 
-[`workload.py`](workload.py) runs `--threads` client connections (autocommit). Each thread loops:
+[`workload.py`](../workload.py) runs `--threads` client connections (autocommit). Each thread loops:
 
 | Step | Statement | Target row |
 |---|---|---|
@@ -334,10 +332,6 @@ The team supplied the full terminal transcript of `PYTHON=python bash sweep.sh -
 **126 runs, 102 successes, 24 expected error-1846 rejections, no unexpected DDL failures**.
 Three repetitions were completed for each of the 42 change/algorithm combinations.
 
-[Full evidence, caveats and findings](../results/sweep_20261116_145509_console/README.md) ·
-[126 transcribed runs](../results/sweep_20261116_145509_console/console_alter_runs.csv) ·
-[42-row statistical summary](../results/sweep_20261116_145509_console/console_alter_summary.csv) ·
-[DDL timing chart](../results/sweep_20261116_145509_console/console_duration_comparison.png).
 
 | Change | INSTANT mean | NOCOPY mean | COPY mean |
 |---|---:|---:|---:|
@@ -351,10 +345,6 @@ The user must add the generated `workload_*.csv` files before claiming nonblocki
 concurrent-write p95, throughput or error rates for this 11.4 run. Hardware specifications
 and Docker limits are not yet recorded.
 
-![Worst write wait during the ALTER: blocking COPY vs online COPY](../results/sandbox_mariadb11.4_1M/analysis/fig_copy_vs_blocking.png)
-
-*Each pair of bars is the same table copy. Only the lock level differs. With `LOCK=EXCLUSIVE` a concurrent write
-waits as long as the whole ALTER (2.3–6.6 s). With `LOCK=NONE` the worst write waited 7–117 ms.*
 
 ### 14.1a Focused 11.4.13 concurrent-write check (100,000 rows, 8 runs)
 
@@ -367,48 +357,6 @@ This separately run focused sweep tested `add-index` and `widen-column-60` with 
 **Not yet run:** run `./sweep.sh --rows 1000000 --repeats 3 --threads 2 --sweep-id primary_11_4` (the id in `docs/evaluation_action_plan.md`),
 then paste the output of `python make_readme_tables.py results/primary_11_4` here and record the machine
 (CPU, RAM, Docker memory limit).
-
-### 14.3 Separately supplied cross-check dataset (MariaDB 11.4.9, 1,000,000 rows)
-
-Separately supplied dataset (not reproduced in this environment): full matrix, 7 changes × 7 algorithms, one repetition. MariaDB **11.4.9** compiled from source on a 2-vCPU / 8 GB
-Linux VM (no Docker there), with **the same server options as `docker-compose.yml`** (utf8mb4, 1 GB buffer pool,
-256 MB redo log). Settings: 1,000,000 rows, 2 workload threads, 5 s baseline, 3 s after.
-Files: [`results/sandbox_mariadb11.4_1M/`](../results/sandbox_mariadb11.4_1M/) (raw CSVs, `analysis/summary.md`, figures).
-
-**ALTER duration, seconds** (median of 1 run(s); `refused` = MariaDB error, nothing altered)
-
-| Change | default | blocking | copy | copy-shared | inplace | nocopy | instant |
-|---|---|---|---|---|---|---|---|
-| change-type | 2.69 | 2.66 | 3.30 | 2.75 | refused | refused | refused |
-| add-index | 1.10 | 3.33 | 3.16 | 2.96 | 0.91 | 0.68 | refused |
-| widen-column-60 | 0.00 | 2.51 | 2.38 | 2.50 | 0.01 | 0.01 | 0.00 |
-| widen-column-100 | 0.01 | 2.73 | 2.33 | 2.51 | 0.00 | 0.01 | 0.01 |
-| widen-column-rebuild | 2.47 | 2.52 | 2.25 | 2.61 | refused | refused | refused |
-| add-fk | 6.43 | 6.57 | 7.22 | 7.20 | refused | refused | refused |
-| add-fk-fkchecks-off | 0.87 | 2.36 | 2.08 | 2.65 | 0.81 | 0.93 | refused |
-
-**Worst write latency while the ALTER ran, ms** (median over runs of the per-run maximum; in parentheses: workload statements overlapping the ALTER, all runs)
-
-| Change | default | blocking | copy | copy-shared | inplace | nocopy | instant |
-|---|---|---|---|---|---|---|---|
-| change-type | 70 (216) | 2609 (2) | 117 (273) | 2752 (2) | - | - | - |
-| add-index | 18 (112) | 3299 (2) | 83 (252) | 2910 (2) | 15 (90) | 27 (66) | - |
-| widen-column-60 | - | 2516 (2) | 92 (180) | 2483 (2) | 2 (6) | 9 (2) | - |
-| widen-column-100 | - | 2716 (2) | 107 (180) | 2478 (2) | - | 2 (1) | - |
-| widen-column-rebuild | 80 (204) | 2500 (2) | 86 (180) | 2598 (2) | - | - | - |
-| add-fk | 8 (702) | 6551 (2) | 7 (792) | 7193 (5) | - | - | - |
-| add-fk-fkchecks-off | 12 (90) | 2321 (2) | 39 (201) | 2606 (2) | 17 (82) | 10 (96) | - |
-
-Workload errors during every ALTER window: **0** (all 38 successful ALTERs). Refused: 11 of 49, all with error 1846.
-Exact refusal reasons:
-
-| Change | Refused | MariaDB's reason |
-|---|---|---|
-| change-type | inplace, nocopy, instant | `Cannot change column type. Try ALGORITHM=COPY` |
-| widen-column-rebuild | inplace, nocopy, instant | `Cannot change column type. Try ALGORITHM=COPY` |
-| add-index | instant | `ADD INDEX. Try ALGORITHM=NOCOPY` |
-| add-fk | inplace, nocopy, instant | `Adding foreign keys needs foreign_key_checks=OFF. Try ALGORITHM=COPY` |
-| add-fk-fkchecks-off | instant | `ADD INDEX. Try ALGORITHM=NOCOPY` (the FK needs an index on `user_id`) |
 
 ### 14.4 Pipeline validation run (MariaDB **10.11.14**, where `COPY, LOCK=NONE` does not exist)
 
@@ -463,7 +411,7 @@ refused in 6 of 6 experiments (error 1846). The 11.4.13 terminal benchmark now r
 
 **MariaDB 11.4.13: repeated 100,000-row DDL timing benchmark completed (terminal evidence); concurrent-write analysis pending original workload traces.**
 
-On this dataset, INSTANT widened VARCHAR to 60 in 0.0277 s mean versus 0.4313 s for COPY (~15.6×); NOCOPY added an index in 0.1280 s versus 0.4623 s for COPY (~3.6×). All 24 rejected requests were expected error-1846 cases. These measurements describe DDL wall time only, not online write availability. See [the complete 11.4 results](../results/sweep_20261116_145509_console/README.md).
+On this dataset, INSTANT widened VARCHAR to 60 in 0.0277 s mean versus 0.4313 s for COPY (~15.6×); NOCOPY added an index in 0.1280 s versus 0.4623 s for COPY (~3.6×). All 24 rejected requests were expected error-1846 cases. These measurements describe DDL wall time only, not online write availability.
 
 Historical observations from the 10.11 validation run only (one repetition, small samples; do not generalize to 11.4):
 
@@ -476,35 +424,6 @@ Historical observations from the 10.11 validation run only (one repetition, smal
 * Table-copy ALTERs (`default` for change-type and add-fk, `blocking`, `copy-shared`) left concurrent writes waiting roughly as long as the ALTER
   (max workload latency close to ALTER duration). `inplace`/`nocopy`/`instant` runs had workload maxima of about 9-36 ms while the ALTER ran.
 * The audit's widen-column hypothesis (30→60 cheap, 30→100 rebuild) was **not** reproduced on 10.11: both completed in about 0.05 s.
-
-### Additional findings from the separately supplied 11.4.9 dataset
-
-
-In the separately supplied MariaDB 11.4.9 1,000,000-row dataset ([14.3](#143-separately-supplied-cross-check-dataset-mariadb-1149-1000000-rows)), one repetition per combination:
-
-1. **`ALGORITHM=COPY, LOCK=NONE` works, and it is what makes the "hard" changes safe.** Every change could be done
-   with it. Its duration was within about ±25 % of the blocking copy (for example change-type 3.30 s vs 2.66 s; one
-   repetition, so treat small differences as noise). The writers felt something else entirely: the worst write
-   waited **7–117 ms instead of 2.3–6.6 s**, and 180–792 statements completed during each ALTER, against 2 for
-   the blocking version. On 10.11 the same clause is refused for every change.
-2. **The lock level, not the algorithm, decides who waits.** `COPY, LOCK=SHARED` and `COPY, LOCK=EXCLUSIVE` held
-   writers for the whole ALTER (max wait ≈ ALTER duration). This was already visible on 10.11.
-3. **`default` changed meaning between versions.** With no clause, 11.4 picked an online path for every change: change-type
-   kept writes flowing (worst wait 70 ms, 216 statements during the ALTER). On 10.11 the same default blocked writers
-   for the whole copy. You can no longer reason about "what `ALTER TABLE` does" without naming the version.
-4. **Some changes cannot avoid a copy.** `DATE → DATETIME` and `first_name` 50 → 100 characters were refused by INSTANT,
-   NOCOPY *and* INPLACE (`Cannot change column type`). Before 11.2 these meant a maintenance window. On 11.4 they run
-   online through the copy path.
-5. **VARCHAR widening follows a byte rule, not a "255" rule.** `email_address` (max 120 bytes) widened instantly to 240 and
-   to 400 bytes. `first_name` (max 200 bytes) to 400 bytes needed a rebuild. The deciding fact is whether the old
-   maximum is ≤ 127 bytes ([8.2](#82-what-the-server-does-underneath)). This explains why our original hypothesis
-   was refuted on 10.11.
-   **Separately reported independent check (not verified in this repository):** a second-machine MariaDB 11.4.13 Docker check using MariaDB AI plugins reported `VARCHAR(50)` → `(100)` refused for `ALGORITHM=INSTANT` and accepted with `ALGORITHM=COPY, LOCK=NONE`, while `VARCHAR(30)` → `(100)` accepted with `ALGORITHM=INSTANT`. This is a reported cross-check, not a result from the supplied 8-run workload.
-6. **Foreign keys (Yasmine's research question): INPLACE/NOCOPY only with `foreign_key_checks=0`. With checks ON,
-   COPY is forced, and on 11.4 that COPY can be online.** Checks OFF: NOCOPY in 0.93 s, no rows validated. Checks ON:
-   `COPY, LOCK=NONE` in 7.2 s, every row validated, and writes kept flowing (worst 7 ms). The trade is speed against
-   the guarantee that no orphan row exists. INSTANT is always refused, because the foreign key needs an index on `user_id`.
-7. **No workload statement failed** in any run. All ALTERs stayed below the 10 s lock timeout.
 
 The answers are summarised as operational advice in the [Friday table](#83-what-wed-run-on-a-friday).
 
@@ -574,8 +493,6 @@ MyLYMB_database_project/
 │   ├── test_workload.py        unit tests with fake connections
 │   └── add-fk/                 manual SQL scenarios
 ├── results/
-│   ├── primary_11_4/                     the benchmark (MariaDB 11.4, Docker, 1M rows, 3 repetitions)
-│   ├── sandbox_mariadb11.4_1M/           cross-check run (11.4.9 built from source, 1M rows, 1 repetition)
 │   ├── validation_sandbox_mariadb10.11/  pipeline validation run on 10.11 (COPY, LOCK=NONE does not exist there)
 │   └── historical/                       original preliminary CSVs (unchanged)
 ```
@@ -624,11 +541,3 @@ missing. Fast ALTERs may legitimately have zero overlapping statement starts;
 inspect their duration and the workload CSV before treating this as a workload failure.
 The checker returns exit code 1 for LOW results, 2 for invalid input.
 
-### Interpretation of the separately supplied 11.4.9 dataset
-
-The separately supplied MariaDB 11.4.9 dataset suggests that MariaDB 11.4 can do every schema change tested while the table keeps taking writes, with no external tool. Cheap
-changes go INSTANT or NOCOPY, and everything else goes through `ALGORITHM=COPY, LOCK=NONE`, whose online change
-buffer cut the worst write wait from seconds to about a tenth of a second at a similar ALTER duration. The real risks
-that remain are not the algorithms: they are the metadata lock (a long transaction can still freeze the table),
-disk space for the change buffer, and turning off `foreign_key_checks` without checking the data first. The harness
-(`sweep.sh`) reproduces all of it from a clean state with one command. The same matrix on 10.11 shows how recent this is.
