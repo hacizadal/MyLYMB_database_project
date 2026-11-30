@@ -46,6 +46,10 @@ Column meaning: `blocking` = `ALGORITHM=COPY, LOCK=EXCLUSIVE`; `copy` = `ALGORIT
 
 ### Did writes keep flowing? Worst write wait during the ALTER
 
+![Worst write wait: blocking COPY vs online COPY](results/final_20261124_195223/analysis/fig_copy_vs_blocking.png)
+
+*Each pair of bars is the same table copy; only the lock level differs.*
+
 This is the core result. Median over five runs of each run's slowest concurrent write, in ms (successful ALTERs only); in parentheses, workload statements that overlapped the ALTER across all five runs. Source: [workload by phase](results/final_20261124_195223/analysis/workload_by_phase.csv), phase `during`.
 
 | Change | default | blocking | copy | copy-shared | inplace | nocopy | instant |
@@ -86,6 +90,35 @@ ALTER TABLE user_table ADD INDEX idx_username(username), ALGORITHM=NOCOPY, LOCK=
 ALTER TABLE user_table MODIFY birth_date DATETIME NOT NULL, ALGORITHM=COPY, LOCK=NONE;
 ```
 
+## Does it scale? 3 and 5 million rows
+
+The three changes that need real work were repeated on 3,000,000 and 5,000,000 rows, three repetitions each, same server and same laptop ([3M run](results/large_3m/), [5M run](results/final_5m/)). These two runs used **2 writers with a 50 ms interval**, lighter than the 1M run (4 writers, 10 ms), so compare durations across sizes, not write counts.
+
+**Median ALTER duration (s)**
+
+| Change | Algorithm | 1M | 3M | 5M |
+|---|---|---:|---:|---:|
+| change-type | `COPY, LOCK=NONE` | 1.60 | 4.52 | 7.60 |
+| change-type | `COPY, LOCK=EXCLUSIVE` | 1.69 | 4.85 | 8.07 |
+| add-index | `NOCOPY, LOCK=NONE` | 0.53 | 1.61 | 2.77 |
+| add-index | `COPY, LOCK=EXCLUSIVE` | 2.22 | 8.32 | 11.08 |
+| add-fk | `COPY, LOCK=NONE` | 6.01 | 13.29 | 22.97 |
+| add-fk | `COPY, LOCK=EXCLUSIVE` | 8.75 | 13.32 | 23.22 |
+
+**Worst write wait during the ALTER at 5M rows (ms, median of three runs)**
+
+| Change | default (no clause) | `COPY, LOCK=EXCLUSIVE` | `COPY, LOCK=SHARED` | `COPY, LOCK=NONE` | `NOCOPY, LOCK=NONE` |
+|---|---:|---:|---:|---:|---:|
+| change-type | 1,208 | 8,022 | 7,932 | 29 | — |
+| add-index | 21 | 10,002 | 10,001 | 29 | 23 |
+| add-fk | 50 | 10,003 | 10,002 | 31 | — |
+
+What changes with size:
+
+* Copy-based ALTERs grow roughly in proportion to the rows: 1M → 5M (5×) made online COPY about 4–5× slower for change-type and add-index. NOCOPY index builds stay about 3.5–5× faster than any copy of the same table.
+* **Blocking now breaks the application.** At 3M and 5M a blocking ALTER outlasts the workload's 10 s `lock_wait_timeout`: writes waited the full 10 s and failed. At 3M, 6 writes failed for add-fk with each blocking lock level; at 5M, 12 for add-fk and 6 for add-index, again with each blocking lock level. With `LOCK=NONE` no write failed at any size, and the worst wait stayed at 29–31 ms.
+* **Write the clause.** At 5M, change-type *without* a clause made writes wait 1.2 s (median), while the explicit `ALGORITHM=COPY, LOCK=NONE` kept them at 29 ms.
+
 ## Quick start
 
 Requires Docker Compose with `up --wait` support, Python 3.10+, Bash (Git Bash or WSL on Windows). Use a disposable local database: the harness drops and recreates its tables. Do not point it at production.
@@ -98,6 +131,8 @@ bash demo.sh
 ```
 
 The demo generates a local random password, installs dependencies, starts MariaDB 11.4.13 and runs a small repeated comparison. Existing database volumes keep their original password: if you ran the project before and get `Access denied for user 'root'`, run `docker compose down -v` then `docker compose up -d --wait` (this deletes only the test data in the container). Full benchmark: `bash benchmark.sh` (after demo); set ROWS=1000000 for a larger dataset. Results are written to a timestamped folder. Run `python -m pip install -r requirements-dev.txt` and `python -m pytest -q` for unit tests.
+
+**Tests:** 113 unit tests (`python -m pytest -q`, about 3 seconds, no database needed). They cover about 44% of the code lines from unit tests alone, and 89 to 100% of the analysis and helper scripts. The scripts that need MariaDB (`run_alter.py`, `reset_db.py`, `advanced_experiments.py`, `replication_benchmark.py`) show 0% in that run; when they were also run once against a real MariaDB, coverage was about 76%. CI also runs them end to end through `demo.sh`.
 
 ## Research question and method
 
@@ -135,7 +170,17 @@ The VARCHAR boundary is subtle: utf8mb4 VARCHAR(30) has a maximum of 120 bytes; 
 
 An open transaction caused INSTANT to time out (error 1205) in 2.0182, 2.0155 and 2.0196 s; after release it succeeded in 22.6, 21.2 and 24.7 ms. This probe measures DDL waiting, not application downtime. With an orphan row, all three validated foreign-key additions failed (1452); all three unchecked additions succeeded and retained the orphan. Never disable validation solely for speed.
 
-The benchmark ran on Windows 11, 20 logical CPUs, a 1 GiB InnoDB buffer pool, four writers, 10 ms configured interval, 10 s baseline and 5 s recovery. Post-benchmark inventory: Intel Core i7-13700H (14 cores, 20 threads), 15.73 GiB RAM, 1 TB SSD, Docker reporting 20 CPUs and 7.62 GiB RAM; Docker 29.8.0, Compose v5.5.1, Python 3.13.9. These limits were collected after the benchmark. The sweep is sequential rather than randomized; cache and background activity can influence timings (e.g. online type-change COPY ranged from 1.577 to 6.858 s). Results describe this one laptop and this workload only; no second machine repeated the 1M-row benchmark. Replication was measured separately at 100,000 rows (below).
+**Machine.** All benchmark runs (1M, 3M, 5M rows and the 1M-row replication run) were made on the same laptop: Intel Core i7-13700H (14 cores, 20 threads), 16 GB RAM, NVMe SSD, Windows 11, Docker on WSL2 limited to 20 CPUs and 7.62 GiB RAM ([environment](results/final_5m/environment.json)); Docker 29.8.0, Compose v5.5.1, Python 3.13.9; MariaDB 11.4.13 with a 1 GiB InnoDB buffer pool. 1M run: four writers, 10 ms interval, 10 s baseline, 5 s recovery. 3M and 5M runs: two writers, 50 ms interval. The machine details were recorded after the runs, not monitored during them.
+
+**Limitations.**
+
+* **One laptop.** No second machine repeated the benchmarks; results describe this machine and this workload only, not production.
+* **Sequential order.** The sweeps run in a fixed order, not randomised, so caches and background activity can affect timings (online type-change COPY ranged from 1.577 to 6.858 s at 1M).
+* **Light write load.** At most four writers; the 3M/5M runs used two. Nothing here shows behaviour under heavy production traffic, and the failure probes had only a few dozen concurrent inserts.
+* **Inserts dominate.** The workload updates and deletes only rows it inserted itself, so the online log mostly records new rows; pre-existing rows are not updated during the ALTER.
+* **Not measured:** the size of the online change buffer's temporary file, `innodb_online_alter_log_max_size` overflow, `binlog_alter_two_phase` on the replica, and external tools such as `pt-online-schema-change`.
+* **Lock waits** are seen through workload latency and processlist samples every 250 ms; very short metadata-lock waits can be missed.
+* **Replication:** three repetitions per configuration, two writers, one replica on the same laptop, lag sampled about every 100 ms.
 
 ## What happens when concurrent writes break the ALTER
 
@@ -152,7 +197,19 @@ MariaDB 11.4.13, 1,000,000 rows, three repetitions per case, same outcome every 
 
 What this shows: online DDL does not stop conflicting writes. It accepts them, does the whole rebuild, and only fails when it applies them at the end. The row number in the 1265 error (1000001, the first row after the 1,000,000 seeded ones) shows the failure came from a row the writer inserted *during* the ALTER. A failed ALTER costs as much time as a successful one (0.42 vs 0.42 s, 0.66 vs 0.67 s), and nothing is changed. KILL is a clean way out. So: check the data before adding a UNIQUE index or narrowing a column, and expect to lose the whole rebuild time if a writer slips in a conflict. Limit: the writers inserted only a few dozen rows per run (25–69), because the ALTERs last about a second; nothing here says how this behaves under heavy load.
 
-## Measured replication impact (100,000 rows)
+## Measured replication impact (1,000,000 rows, 2 writers)
+
+The same VARCHAR(30) → VARCHAR(60) change as above, run as INSTANT, forced online COPY and blocking COPY, on a primary and a replica with 1,000,000 rows, two concurrent writers and three repetitions each ([runs](results/replication_20261128_195959/replication_results.csv), [summary](results/replication_20261128_195959/replication_summary.csv)). All nine runs ended consistent: same row count and same SHA-256 of the data on primary and replica.
+
+| Configuration | ALTER (s, median) | Peak sequence gap (median) | Replica caught up after ALTER (s, median) | Peak heartbeat age (ms, median) | Worst overlapping write on primary (ms, median) |
+|---|---:|---:|---:|---:|---:|
+| instant | 0.016 | 1 | 0.03 | 83 | 6 |
+| online-copy | 0.91 | 51 | 1.04 | 907 | 29 |
+| blocking-copy | 0.99 | 62 | 1.11 | 2,007 | 979 |
+
+**What it shows:** online COPY protects the *primary's* writers (29 ms worst write versus 979 ms for blocking) but **not the replica**. The replica fell about as far behind with online COPY (a gap of about 51 transactions) as with blocking COPY (about 62), and needed about one extra second after the ALTER to catch up in both cases. The replica only starts the ALTER once the primary has finished it and written it to the binary log, so replica lag grows with the ALTER's duration whatever the lock level. MariaDB's `binlog_alter_two_phase` exists to let the replica start earlier; we did not test it. One run of each COPY configuration reached a heartbeat age of about 5.7 s, which is why medians are reported. `results/replication_20261128_195919/` is a 10,000-row, one-repetition trial run of the script, not a result.
+
+## Earlier replication run (100,000 rows, 1 writer)
 
 The same VARCHAR(30) → VARCHAR(60) change was tested on MariaDB 11.4.13 with one primary, one replica, one concurrent writer and three repetitions per configuration in a fixed shuffled order. All nine runs completed; row counts, ordered SHA-256 digests, table definitions and final heartbeat matched after catch-up. All sampled replication threads were running with zero reported I/O or SQL error codes.
 
@@ -185,4 +242,4 @@ INSTANT had a 12.4× shorter median duration than online COPY. Online COPY reduc
 
 ### Replication extension
 
-Run `bash replication_benchmark.sh` for a separate primary/replica experiment (100,000 rows, three repetitions per configuration). See [replication methodology](docs/replication_protocol.md). The nine measured runs are linked above. Existing million-row results need not be rerun.
+Run `bash replication_benchmark.sh` for a separate primary/replica experiment (three repetitions per configuration). See [replication methodology](docs/replication_protocol.md). The measured runs are linked above. Existing million-row results need not be rerun.
