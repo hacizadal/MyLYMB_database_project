@@ -62,15 +62,20 @@ class ProcesslistPoller(threading.Thread):
             conn.close()
 
 
+# Table names cannot be bound as query parameters, so each allowed table has its own fixed statement.
+COUNT_SQL = {
+    "user_table": "SELECT COUNT(*) FROM user_table",
+    "orders": "SELECT COUNT(*) FROM orders",
+}
+
+
 def count_rows(table):
-    # Table names cannot be bound as query parameters, so only names that appear in the
-    # experiment registry are accepted, and the name is quoted as an identifier.
-    if table not in {c.table for c in CHANGES.values()}:
-        raise ValueError(f"unknown table {table!r}; allowed: {sorted({c.table for c in CHANGES.values()})}")
+    if table not in COUNT_SQL:
+        raise ValueError(f"unknown table {table!r}; allowed: {sorted(COUNT_SQL)}")
     conn = connect()
     try:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) FROM `{table}`")
+            cur.execute(COUNT_SQL[table])
             return cur.fetchone()[0]
     finally:
         conn.close()

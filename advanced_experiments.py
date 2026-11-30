@@ -4,7 +4,9 @@ from pathlib import Path
 import pymysql
 from common import connect
 
-ONLINE_TABLE = 'lab_online'
+# Table names are written out in full in every statement (identifiers cannot be bound as
+# parameters); only values are passed as %s parameters.
+ONLINE_TABLE = 'lab_online'   # used only to look the table up in information_schema
 
 
 class Writer(threading.Thread):
@@ -24,7 +26,7 @@ class Writer(threading.Thread):
                 value = self.make_value(self.inserted + self.errors)
                 try:
                     with conn.cursor() as cur:
-                        cur.execute(f'INSERT INTO {ONLINE_TABLE} (v) VALUES (%s)', (value,))
+                        cur.execute('INSERT INTO lab_online (v) VALUES (%s)', (value,))
                     self.inserted += 1
                 except pymysql.MySQLError:
                     self.errors += 1
@@ -36,11 +38,14 @@ class Writer(threading.Thread):
 def fill_online_table(conn, row_count):
     """Fresh table with unique short values v1, v2, ... (at most 7 characters)."""
     with conn.cursor() as cur:
-        cur.execute(f'DROP TABLE IF EXISTS {ONLINE_TABLE}')
-        cur.execute(f'CREATE TABLE {ONLINE_TABLE} ('
+        cur.execute('DROP TABLE IF EXISTS lab_online')
+        cur.execute('CREATE TABLE lab_online ('
                     'id INT AUTO_INCREMENT PRIMARY KEY, '
                     'v VARCHAR(30) NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')
-        cur.execute(f'INSERT INTO {ONLINE_TABLE} (v) SELECT CONCAT("v", seq) FROM seq_1_to_{int(row_count)}')
+        # The sequence engine table name cannot be a parameter, so read from a fixed large sequence
+        # and let the WHERE clause (a bound value) pick how many rows to insert.
+        cur.execute('INSERT INTO lab_online (v) SELECT CONCAT("v", seq) FROM seq_1_to_2000000000 WHERE seq <= %s',
+                    (int(row_count),))
 
 
 def wait_until_running(monitor, connection_id, timeout=5.0):
@@ -67,7 +72,7 @@ def inspect_online_table(conn):
                     'WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s AND INDEX_NAME = %s',
                     (ONLINE_TABLE, 'uq_v'))
         has_unique_index = cur.fetchone()[0] > 0
-        cur.execute(f'SELECT COUNT(*) FROM {ONLINE_TABLE}')
+        cur.execute('SELECT COUNT(*) FROM lab_online')
         row_count = cur.fetchone()[0]
     return column_type, has_unique_index, row_count
 
@@ -103,7 +108,7 @@ def online_probe(case, sql, make_value, kill_after, row_count):
             time.sleep(kill_after)
             killed_at = time.perf_counter()
             with monitor.cursor() as cur:
-                cur.execute(f'KILL {int(alter_conn.thread_id())}')
+                cur.execute('KILL %s', (int(alter_conn.thread_id()),))
             kill_sent = True
             alter_thread.join()
             stop_seconds = round(time.perf_counter() - killed_at, 3)
@@ -125,9 +130,9 @@ def online_probe(case, sql, make_value, kill_after, row_count):
             conn.close()
 
 
-ADD_UNIQUE = f'ALTER TABLE {ONLINE_TABLE} ADD UNIQUE INDEX uq_v (v), '
-NARROW = f'ALTER TABLE {ONLINE_TABLE} MODIFY v VARCHAR(10) NOT NULL, '
-WIDEN_AND_KILL = f'ALTER TABLE {ONLINE_TABLE} MODIFY v VARCHAR(40) NOT NULL, ALGORITHM=COPY, LOCK=NONE'
+ADD_UNIQUE = 'ALTER TABLE lab_online ADD UNIQUE INDEX uq_v (v), '
+NARROW = 'ALTER TABLE lab_online MODIFY v VARCHAR(10) NOT NULL, '
+WIDEN_AND_KILL = 'ALTER TABLE lab_online MODIFY v VARCHAR(40) NOT NULL, ALGORITHM=COPY, LOCK=NONE'
 
 # (case, SQL, value the writer inserts or None, seconds before KILL or None)
 ONLINE_CASES = [
@@ -145,12 +150,25 @@ ONLINE_CASES = [
 ]
 
 
+# Starting lengths for the VARCHAR boundary probe; each statement is written out in full.
+BOUNDARY_TABLES = [
+    (30, 'CREATE TABLE lab_probe (v VARCHAR(30)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+    (31, 'CREATE TABLE lab_probe (v VARCHAR(31)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+    (32, 'CREATE TABLE lab_probe (v VARCHAR(32)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+    (50, 'CREATE TABLE lab_probe (v VARCHAR(50)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+    (63, 'CREATE TABLE lab_probe (v VARCHAR(63)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+    (64, 'CREATE TABLE lab_probe (v VARCHAR(64)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'),
+]
+CLEANUP_SQL = ['DROP TABLE IF EXISTS lab_child', 'DROP TABLE IF EXISTS lab_parent',
+               'DROP TABLE IF EXISTS lab_probe', 'DROP TABLE IF EXISTS lab_online']
+
+
 def run(out, online_rows):
     rows = []
     c = connect()
-    def execute(sql):
+    def execute(sql, args=None):
         with c.cursor() as cur:
-            return cur.execute(sql)
+            return cur.execute(sql, args)
     def probe(case, sql):
         start = time.perf_counter()
         code, message = 0, ''
@@ -161,9 +179,9 @@ def run(out, online_rows):
         rows.append(dict(case=case, sql=sql, seconds=time.perf_counter()-start, error_code=code, message=message))
     try:
         for repeat in range(1, 4):
-            for n in (30,31,32,50,63,64):
+            for n, create_sql in BOUNDARY_TABLES:
                 execute('DROP TABLE IF EXISTS lab_probe')
-                execute(f'CREATE TABLE lab_probe (v VARCHAR({n})) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4')
+                execute(create_sql)
                 execute('INSERT INTO lab_probe VALUES (\'sample\')')
                 probe(f'boundary_{n}_r{repeat}', 'ALTER TABLE lab_probe MODIFY v VARCHAR(100), ALGORITHM=INSTANT, LOCK=NONE')
             execute('DROP TABLE IF EXISTS lab_probe')
@@ -183,7 +201,7 @@ def run(out, online_rows):
                 execute('CREATE TABLE lab_parent (id INT PRIMARY KEY) ENGINE=InnoDB')
                 execute('CREATE TABLE lab_child (id INT PRIMARY KEY, parent_id INT, INDEX(parent_id)) ENGINE=InnoDB')
                 execute('INSERT INTO lab_child VALUES (1,999)')
-                execute(f'SET SESSION foreign_key_checks={checks}')
+                execute('SET SESSION foreign_key_checks=%s', (checks,))
                 probe(f'fk_checks_{checks}_r{repeat}', 'ALTER TABLE lab_child ADD FOREIGN KEY(parent_id) REFERENCES lab_parent(id), ALGORITHM=COPY')
                 execute('SET SESSION foreign_key_checks=1')
                 with c.cursor() as cur:
@@ -198,7 +216,7 @@ def run(out, online_rows):
     finally:
         try:
             execute('SET SESSION foreign_key_checks=1')
-            for table in ('lab_child','lab_parent','lab_probe', ONLINE_TABLE): execute(f'DROP TABLE IF EXISTS {table}')
+            for drop_sql in CLEANUP_SQL: execute(drop_sql)
         finally:
             c.close()
             out.parent.mkdir(parents=True, exist_ok=True)

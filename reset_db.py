@@ -23,8 +23,8 @@ def reset(rows, orders_rows, seed, batch_size):
         populate(conn, rows, orders_rows, batch_size, seed)
         conn.autocommit(True)
         with conn.cursor() as cur:
-            for table in ("user_table", "orders"):
-                cur.execute(f"ANALYZE TABLE {table}")   # refresh statistics: same start state each time
+            for statement in ("ANALYZE TABLE user_table", "ANALYZE TABLE orders"):
+                cur.execute(statement)   # refresh statistics: same start state each time
                 cur.fetchall()
     finally:
         conn.close()

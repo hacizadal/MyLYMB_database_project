@@ -32,11 +32,16 @@ class FakeConnection:
         pass
 
 
-def test_count_rows_quotes_a_registered_table(monkeypatch):
+def test_every_registered_table_has_a_count_statement():
+    from experiments import CHANGES
+    assert {c.table for c in CHANGES.values()} <= set(run_alter.COUNT_SQL)
+
+
+def test_count_rows_uses_a_fixed_statement_for_a_registered_table(monkeypatch):
     conn = FakeConnection()
     monkeypatch.setattr(run_alter, 'connect', lambda: conn)
     assert run_alter.count_rows('user_table') == 42
-    assert conn.log == ['SELECT COUNT(*) FROM `user_table`']
+    assert conn.log == ['SELECT COUNT(*) FROM user_table']
 
 
 @pytest.mark.parametrize('name', ['user_table; DROP TABLE orders', 'nonexistent', ''])
