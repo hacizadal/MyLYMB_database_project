@@ -184,3 +184,40 @@ SELECT COUNT(*) FROM orders o LEFT JOIN user_table u ON u.id = o.user_id WHERE u
 ```
 
 The count must be 0. INSTANT is always refused because the foreign key needs an index on `user_id`.
+
+
+---
+
+## 8. A concurrent duplicate breaks a UNIQUE index (error 1062)
+
+Sections 8 and 9 use a separate dataset, `results/advanced_extra/advanced.csv`: medians of 3 runs on MariaDB 11.4.13 with 1,000,000 rows. They use their own table, `lab_online`, so no `reset_db.py` step is needed. One command runs these cases and all the other advanced probes. It drops and recreates its `lab_*` tables, so use only the disposable lab database.
+
+```bash
+python advanced_experiments.py --out /tmp/advanced_check.csv --online-rows 1000000
+# expected lines include: unique_dup_inplace_r1: error_code=1062 in ...s
+```
+
+SQL: `ALTER TABLE lab_online ADD UNIQUE INDEX uq_v (v), <clause>;` while a writer inserts the existing value `v1`.
+
+| Clause | Result (median of 3) |
+|---|---|
+| `ALGORITHM=INPLACE, LOCK=NONE` | FAILURE, 0.42 s, error 1062 `Duplicate entry 'v1' for key 'uq_v'` |
+| `ALGORITHM=COPY, LOCK=NONE` | FAILURE, 1.06 s, error 1062 |
+
+**Meaning:** the writer's inserts succeed (no writer errors), and the ALTER fails because of the duplicates. The index is not created, while the inserted rows remain. Check for duplicates first, and stop conflicting writes until the index exists.
+
+## 9. A concurrent long value breaks a narrowing change (error 1265)
+
+Run the command in section 8.
+
+SQL: `ALTER TABLE lab_online MODIFY v VARCHAR(10) NOT NULL, ALGORITHM=COPY, LOCK=NONE;` while a writer inserts 25-character values.
+
+```text
+expected lines include: narrow_long_copy_r1: error_code=1265 in ...s
+```
+
+| Clause | Result (median of 3) |
+|---|---|
+| `ALGORITHM=COPY, LOCK=NONE` | FAILURE, 0.66 s, error 1265 `Data truncated for column 'v' at row 1000001` |
+
+**Meaning:** the seeded values fit in 10 characters, but a row inserted during the ALTER does not. The column stays `VARCHAR(30)` and the writer logs no errors. Check existing values and make sure the application has stopped writing long values before narrowing a column.
