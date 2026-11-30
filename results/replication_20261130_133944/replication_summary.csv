@@ -1,0 +1,5 @@
+configuration,rows,writers,repeats,median_alter_s,max_sequence_gap,max_heartbeat_age_ms,all_consistent
+instant,1000000,2,3,0.03301640000427142,2,83.96315574645996,True
+online-copy,1000000,2,3,2.318950099986978,3,167.633056640625,True
+blocking-copy,1000000,2,3,2.6338964000169653,2,3010.0598335266113,True
+online-copy-2phase,1000000,2,3,1.7130967999983113,3,1429.013729095459,True

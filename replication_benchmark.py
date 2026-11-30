@@ -16,7 +16,15 @@ import pymysql
 CONFIGS = {
     'instant': 'ALGORITHM=INSTANT, LOCK=NONE',
     'online-copy': 'ALGORITHM=COPY, LOCK=NONE',
-    'blocking-copy': 'ALGORITHM=COPY, LOCK=EXCLUSIVE'
+    'blocking-copy': 'ALGORITHM=COPY, LOCK=EXCLUSIVE',
+    # Same online COPY, but the primary binlogs START ALTER before the copy and
+    # COMMIT ALTER after it, so a parallel replica can run the ALTER concurrently.
+    'online-copy-2phase': 'ALGORITHM=COPY, LOCK=NONE'
+}
+
+# Session settings applied on the primary connection right before the ALTER.
+SESSION_SETTINGS = {
+    'online-copy-2phase': 'SET SESSION binlog_alter_two_phase = ON'
 }
 
 
@@ -364,6 +372,9 @@ def run(p, r, rows, name, repeat, out, writers=1):
 
         if errors:
             raise RuntimeError(errors)
+
+        if name in SESSION_SETTINGS:
+            query(p, SESSION_SETTINGS[name])
 
         markers['alter_start_s'] = (
             time.monotonic() - start
