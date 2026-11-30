@@ -10,15 +10,12 @@ A project for area 8, "Online schema change, without external tools" for the [Ma
 
 **MariaDB version: 11.4** (developed and benchmarked against the pinned `mariadb:11.4` image). Version matters
 here: `ALGORITHM=COPY, LOCK=NONE`, the feature this area is about, exists only from **MariaDB 11.2**. On 10.11
-every such request is refused with error 1846 (see [14.3](#144-pipeline-validation-run-mariadb-101114-where-copy-locknone-does-not-exist)).
+every such request is refused with error 1846 (see [14.4](#144-pipeline-validation-run-mariadb-101114-where-copy-locknone-does-not-exist)).
 
-> **Status (2026-11-16).** Team-reported MariaDB 11.4.13 runs include a 1,000-row
-> compatibility smoke test (42 cases) and a **100,000-row repeated benchmark**
-> (126 ALTER requests, 102 successes, 24 expected error-1846 rejections).
-> The 100k results are
-> transcribed from the supplied terminal output. The original 126-run workload CSVs
-> were not provided; a separate focused 8-run workload dataset is now included,
-> but its short ALTER windows limit latency conclusions.
+> **Status.** The main results come from a repeated 1,000,000-row sweep on MariaDB 11.4.13
+> (7 changes x 7 configurations x 5 repetitions = 245 ALTER requests, `results/final_20261124_195223`),
+> with a concurrent write workload and one latency measurement per statement. A 100,000-row
+> focused sweep (14.1) and a separate replication run add supporting evidence.
 > MariaDB 10.11.14 sandbox measurements remain historical and separately labeled.
 
 **In one sentence:** we put a large InnoDB table under a continuous INSERT/UPDATE/DELETE workload, run four kinds
@@ -188,17 +185,21 @@ Sources: [Online Schema Change (MariaDB docs)](https://mariadb.com/docs/server/r
 no statement failed**, so an application would not notice. The last column shows what the same change costs the
 writers if you let it take a blocking lock.
 
-| Change | Write this (MariaDB 11.4) | Online? | ALTER (s) | Worst write wait (ms) | Worst write wait, blocking COPY | Friday? |
-|---|---|---|---|---|---|---|
-| widen `email_address` 30 → 60 / 100 chars | `ALGORITHM=INSTANT` | metadata only | 0.00 | none overlapped | 2.5 s | ✅ yes |
-| add index on `username` | `ALGORITHM=NOCOPY, LOCK=NONE` | builds index alongside | 0.68 | 27 | 3.3 s | ✅ yes |
-| change type `DATE → DATETIME` | `ALGORITHM=COPY, LOCK=NONE` | online copy (11.2+) | 3.30 | 117 | 2.6 s | ✅ on 11.4 · ❌ on 10.11 |
-| widen `first_name` 50 → 100 chars (rebuild) | `ALGORITHM=COPY, LOCK=NONE` | online copy (11.2+) | 2.25 | 86 | 2.5 s | ✅ on 11.4 · ❌ on 10.11 |
-| add foreign key, checks ON | `ALGORITHM=COPY, LOCK=NONE` | online copy, every row validated | 7.22 | 7 | 6.6 s | ✅ but slowest |
-| add foreign key, checks OFF | `SET foreign_key_checks=0;` then `ALGORITHM=NOCOPY, LOCK=NONE` | no copy, no validation | 0.93 | 10 | 2.3 s | ⚠️ only after you have checked there are no orphan rows |
+| Change | Write this (MariaDB 11.4) | ALTER (s) | Worst write wait (ms) | Worst write wait, blocking COPY (ms) | Friday? |
+|---|---|---:|---:|---:|---|
+| change type `DATE -> DATETIME` | `ALGORITHM=COPY, LOCK=NONE` | 1.60 | 37 | 1677 | ✅ yes |
+| add index | `ALGORITHM=NOCOPY, LOCK=NONE` | 0.53 | 17 | 2204 | ✅ yes |
+| widen `email_address` 30 -> 60 | `ALGORITHM=INSTANT` | 0.04 | 12 | 1711 | ✅ yes |
+| widen `email_address` 30 -> 100 | `ALGORITHM=INSTANT` | 0.04 | 13 | 2915 | ✅ yes |
+| widen `first_name` 50 -> 100 (rebuild) | `ALGORITHM=COPY, LOCK=NONE` | 3.65 | 31 | 3815 | ✅ yes |
+| add foreign key, checks ON | `ALGORITHM=COPY, LOCK=NONE` | 6.01 | 24 | 8746 | ✅ yes, but the slowest change |
+| add foreign key, checks OFF | `SET SESSION foreign_key_checks=0;` then `ALGORITHM=NOCOPY, LOCK=NONE` | 1.25 | 27 | 3918 | ⚠️ only after you checked there are no orphan rows |
 
-Numbers: MariaDB 11.4.9, 1,000,000 rows, 2 writer threads, 1 repetition ([14.3](#143-separately-supplied-cross-check-dataset-mariadb-1149-1000000-rows)).
-A future 3-repetition Docker benchmark would provide a stronger comparison.
+Numbers: MariaDB 11.4.13 in Docker, 1,000,000 rows, four writer threads, median of 5 repetitions
+(`results/final_20261124_195223`, Windows 11, Intel i7-13700H). Worst write wait is the median over runs of the
+per-run maximum statement latency while the ALTER ran. In the blocking COPY run of the foreign-key change, four
+workload statements failed. Friday means that writes kept flowing on this table size and light workload; it does
+not cover replica lag or a long-open transaction holding a metadata lock.
 
 **Rules of thumb we'd hand to an on-call engineer:**
 
@@ -326,27 +327,7 @@ The checker returns exit code 1 for LOW results, 2 for invalid input.
 
 ## 14. Results
 
-### 14.1 MariaDB 11.4.13: team-run repeated benchmark (100,000 rows)
-
-The team supplied the full terminal transcript of `PYTHON=python bash sweep.sh --rows 100000 --repeats 3`:
-**126 runs, 102 successes, 24 expected error-1846 rejections, no unexpected DDL failures**.
-Three repetitions were completed for each of the 42 change/algorithm combinations.
-
-
-| Change | INSTANT mean | NOCOPY mean | COPY mean |
-|---|---:|---:|---:|
-| Widen VARCHAR to 60 | 0.0277 s | 0.0303 s | 0.4313 s |
-| Widen VARCHAR to 100 | 0.0267 s | 0.0360 s | 0.4117 s |
-| Add index | refused (1846) | 0.1280 s | 0.4623 s |
-| Add FK, checks OFF | refused (1846) | 0.1320 s | 0.5567 s |
-
-**Evidence boundary:** These are console-derived DDL timings, **not** the original workload traces.
-The user must add the generated `workload_*.csv` files before claiming nonblocking writes,
-concurrent-write p95, throughput or error rates for this 11.4 run. Hardware specifications
-and Docker limits are not yet recorded.
-
-
-### 14.1a Focused 11.4.13 concurrent-write check (100,000 rows, 8 runs)
+### 14.1 Focused 11.4.13 concurrent-write check (100,000 rows, 8 runs)
 
 [Raw results](../results/sweep_20261116_160234/) · [workload by phase](../results/sweep_20261116_160234/analysis/workload_by_phase.csv) · [analysis summary](../results/sweep_20261116_160234/analysis/summary.md) · [workload p95 figure](../results/sweep_20261116_160234/analysis/fig_workload_p95.png).
 
@@ -389,7 +370,7 @@ Across this run: 28 ALTERs succeeded and 14 were refused (all with error 1846), 
 (ALTERs were shorter than the 10 s lock timeout). Figures: `analysis/fig_alter_duration.png`,
 `fig_workload_p95.png`, `fig_latency_distribution.png`.
 
-### 14.4 Historical / preliminary results (original repository)
+### 14.5 Historical / preliminary results (original repository)
 
 Kept unchanged in [`results/historical/`](../results/historical/). **Not comparable with the above and not a
 benchmark**: the table was almost empty and the workload never ran at the same time as the ALTERs.
@@ -404,9 +385,9 @@ refused in 6 of 6 experiments (error 1846). The 11.4.13 terminal benchmark now r
 
 ## 15. Findings
 
-**MariaDB 11.4.13: repeated 100,000-row DDL timing benchmark completed (terminal evidence); concurrent-write behaviour is analysed in section 14.1a and in the final 1M-row sweep (see the README).**
+**MariaDB 11.4.13: repeated 1,000,000-row benchmark completed (245 ALTER requests, 5 repetitions per combination, concurrent write workload).**
 
-On this dataset, INSTANT widened VARCHAR to 60 in 0.0277 s mean versus 0.4313 s for COPY (~15.6×); NOCOPY added an index in 0.1280 s versus 0.4623 s for COPY (~3.6×). All 24 rejected requests were expected error-1846 cases. These measurements describe DDL wall time only, not online write availability.
+On this dataset, INSTANT widened VARCHAR to 60 in 0.04 s (median) versus 1.65 s for online COPY (about 40x); NOCOPY added an index in 0.53 s versus 2.27 s for COPY (about 4x). All 55 refused requests were expected error-1846 cases. Blocking COPY held the worst concurrent write for about as long as the ALTER (1.7 to 8.7 s), while online COPY kept the median per-run worst write between 21 and 37 ms (see the table in section 8.3).
 
 Historical observations from the 10.11 validation run only (one repetition, small samples; do not generalize to 11.4):
 
@@ -430,7 +411,7 @@ The answers are summarised as operational advice in the [Friday table](#83-what-
 * A short ALTER overlaps few workload statements, so use large datasets (`--rows 1000000`) and several `--repeats` for percentiles.
 * Workload rows are disjoint from the ALTER's scan targets; contention on the *same rows* is not modelled.
 * The `orders` foreign key is added with no orphan rows, so `foreign_key_checks=0` does not hide invalid data here.
-* The team ran MariaDB 11.4.13 in Docker on its Windows host; this distribution was assembled without rerunning the database. The original 126-run workload traces were not supplied; a separate 8-run 100k-row workload trace is included below.
+* The 1M-row results were measured by the team on MariaDB 11.4.13 in Docker on a Windows 11 host (Intel i7-13700H). The sweep order was fixed, not randomized, and cache effects can influence single runs (the first change-type COPY run took 6.858 s against about 1.6 s for the rest). A separate 100,000-row focused sweep is described in 14.1.
 * **Replication impact is not measured.** The course brief lists it. We ran a single server with no replica, so our
   numbers say nothing about replica lag. The mechanism we would expect (not verified): a replica applies an
   `ALTER` only after the primary has finished it and written it to the binary log, so a 30 s ALTER means about
@@ -508,7 +489,7 @@ reset before every run, a concurrent write workload, a single runner for all sch
 and an analysis that separates baseline, ALTER window and recovery. The validation run shows that the method
 distinguishes refused, blocking and non-blocking outcomes, and already points to a clear contrast between
 table-copy ALTERs, which held writes for their whole duration, and in-place/no-copy/instant ALTERs, which did not.
-The 10.11 observations remain historical. The 11.4.13 repeated 100k-row console results establish DDL timing and algorithm compatibility; the separate 8-run trace gives limited concurrent-write evidence, with low sample counts during fast ALTERs. A larger run may help, if resources permit.
+The 10.11 observations remain historical. The 11.4.13 1M-row sweep (five repetitions, concurrent writes) establishes DDL timing, algorithm compatibility and write latency during each ALTER; the 100k-row focused sweep is supporting evidence only, because its ALTER windows are short.
 
 ### Leyla: workload tests and sweep checks
 
