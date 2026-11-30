@@ -131,7 +131,7 @@ bash demo.sh
 
 The demo generates a local random password, installs dependencies, starts MariaDB 11.4.13 and runs a small repeated comparison. Existing database volumes keep their original password: if you ran the project before and get `Access denied for user 'root'`, run `docker compose down -v` then `docker compose up -d --wait` (this deletes only the test data in the container). Full benchmark: `bash benchmark.sh` (after demo); set ROWS=1000000 for a larger dataset. Results are written to a timestamped folder. Run `python -m pip install -r requirements-dev.txt` and `python -m pytest -q` for unit tests.
 
-**Tests:** 113 unit tests (`python -m pytest -q`, about 3 seconds, no database needed). They cover about 44% of the code lines from unit tests alone, and 89 to 100% of the analysis and helper scripts. The scripts that need MariaDB (`run_alter.py`, `reset_db.py`, `advanced_experiments.py`, `replication_benchmark.py`) show 0% in that run; when they were also run once against a real MariaDB, coverage was about 76%. CI also runs them end to end through `demo.sh`.
+**Tests:** 117 unit tests (`python -m pytest -q`, about 3 seconds, no database needed). They cover about 44% of the code lines from unit tests alone, and 89 to 100% of the analysis and helper scripts. The scripts that need MariaDB (`run_alter.py`, `reset_db.py`, `advanced_experiments.py`, `replication_benchmark.py`) show 0% in that run; when they were also run once against a real MariaDB, coverage was about 76%. CI also runs them end to end through `demo.sh`.
 
 ## Research question and method
 
