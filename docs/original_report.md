@@ -256,7 +256,7 @@ docker compose up -d          # MariaDB 11.4, bound to 127.0.0.1 only
 docker compose ps             # wait until the container is "healthy"
 ```
 
-The password defaults to `labpass` (local throw-away container, published on localhost only; never reuse it).
+The password is generated randomly by `python configure.py` and stored in `.env` (local throw-away container, published on localhost only; never reuse it).
 Change it in `.env` **before the first `docker compose up`**: the root password is fixed when the data volume
 is created (to apply a new one: `docker compose down -v`, which deletes the lab data). `INNODB_BUFFER_POOL_SIZE`
 (default 1G) influences ALTER durations; lower it on machines with little RAM and keep it identical across runs.
@@ -352,11 +352,6 @@ and Docker limits are not yet recorded.
 
 This separately run focused sweep tested `add-index` and `widen-column-60` with COPY, INPLACE, NOCOPY and INSTANT (one repetition each). Seven ALTERs succeeded; `add-index` with INSTANT was rejected as expected (error 1846); no unexpected ALTER failures. COPY versus NOCOPY took 0.518 s versus 0.097 s for add-index, and 0.641 s versus 0.029 s for widening. These are **single-run** comparisons. Workload CSVs include baseline, during and after phases, but most during-ALTER operation groups have fewer than 30 statements; p95 estimates for these groups are not reliable. This is evidence of overlapping writes, not proof of zero metadata-lock impact or a statistically robust latency advantage.
 
-### 14.2 Proposed primary benchmark (not yet run)
-
-**Not yet run:** run `./sweep.sh --rows 1000000 --repeats 3 --threads 2 --sweep-id primary_11_4` (the id in `docs/evaluation_action_plan.md`),
-then paste the output of `python make_readme_tables.py results/primary_11_4` here and record the machine
-(CPU, RAM, Docker memory limit).
 
 ### 14.4 Pipeline validation run (MariaDB **10.11.14**, where `COPY, LOCK=NONE` does not exist)
 
@@ -409,7 +404,7 @@ refused in 6 of 6 experiments (error 1846). The 11.4.13 terminal benchmark now r
 
 ## 15. Findings
 
-**MariaDB 11.4.13: repeated 100,000-row DDL timing benchmark completed (terminal evidence); concurrent-write analysis pending original workload traces.**
+**MariaDB 11.4.13: repeated 100,000-row DDL timing benchmark completed (terminal evidence); concurrent-write behaviour is analysed in section 14.1a and in the final 1M-row sweep (see the README).**
 
 On this dataset, INSTANT widened VARCHAR to 60 in 0.0277 s mean versus 0.4313 s for COPY (~15.6×); NOCOPY added an index in 0.1280 s versus 0.4623 s for COPY (~3.6×). All 24 rejected requests were expected error-1846 cases. These measurements describe DDL wall time only, not online write availability.
 
