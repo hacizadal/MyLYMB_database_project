@@ -48,8 +48,7 @@ Column meaning: `blocking` = `ALGORITHM=COPY, LOCK=EXCLUSIVE`; `copy` = `ALGORIT
 
 ![Worst write wait: blocking COPY vs online COPY](results/final_20261124_195223/analysis/fig_copy_vs_blocking.png)
 
-Worst write wait during the ALTER, blocking COPY (`LOCK=EXCLUSIVE`) vs online COPY (`LOCK=NONE`). Each bar is the median across runs of each run's longest wait (log scale).* 
-
+Worst write wait during the ALTER, blocking COPY (`LOCK=EXCLUSIVE`) vs online COPY (`LOCK=NONE`). Each bar is the median across runs of each run's longest wait (log scale).
 This is the core result. Median over five runs of each run's slowest concurrent write, in ms (successful ALTERs only); in parentheses, workload statements that overlapped the ALTER across all five runs. Source: [workload by phase](results/final_20261124_195223/analysis/workload_by_phase.csv), phase `during`.
 
 | Change | default | blocking | copy | copy-shared | inplace | nocopy | instant |
