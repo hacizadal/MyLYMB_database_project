@@ -1,0 +1,13 @@
+{
+  "cpu": "Intel Core i7-13700H",
+  "physical_cores": 14,
+  "logical_processors": 20,
+  "ram_gb": 16,
+  "os": "Windows 11",
+  "storage": "NVMe SSD",
+  "docker_backend": "WSL2",
+  "docker_cpus": 20,
+  "docker_memory_bytes": 8179585024,
+  "docker_memory_gib": 7.62,
+  "docker_resources_verified_on": "2026-11-30"
+}
