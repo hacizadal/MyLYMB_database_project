@@ -4,6 +4,23 @@ A project for area 8, "Online schema change, without external tools" for the Mar
 
 **Recommendation:** Request INSTANT first when supported, then NOCOPY or INPLACE with LOCK=NONE; use COPY with LOCK=NONE when a rebuild is required. Explicit requests prevent silent fallback to a more expensive algorithm. Online does not mean free of metadata locks, I/O costs or replica delay.
 
+## Quick start
+
+Requires Docker Compose with `up --wait` support, Python 3.10+, Bash (Git Bash or WSL on Windows). Use a disposable local database: the harness drops and recreates its tables. Do not point it at production.
+
+```bash
+python configure.py       # once: creates .env with a random root password
+python -m venv .venv
+source .venv/bin/activate # Git Bash on Windows: source .venv/Scripts/activate
+bash demo.sh
+```
+
+The demo generates a local random password, installs dependencies, starts MariaDB 11.4.13 and runs a small repeated comparison. Existing database volumes keep their original password: if you ran the project before and get `Access denied for user 'root'`, run `docker compose down -v` then `docker compose up -d --wait` (this deletes only the test data in the container). Full benchmark: `bash benchmark.sh` (after demo); set ROWS=1000000 for a larger dataset. Results are written to a timestamped folder. Run `python -m pip install -r requirements-dev.txt` and `python -m pytest -q` for unit tests.
+
+**Tests:** 118 unit tests (`python -m pytest -q`, about 3 seconds, no database needed). They cover about 44% of the code lines from unit tests alone, and 89 to 100% of the analysis and helper scripts. The scripts that need MariaDB (`run_alter.py`, `reset_db.py`, `advanced_experiments.py`, `replication_benchmark.py`) show 0% in that run; when they were also run once against a real MariaDB, coverage was about 76%. CI also runs them end to end through `demo.sh`.
+
+**Jump to:** [Results](#results-at-a-glance) · [Friday table](#what-wed-run-on-a-friday) · [Scaling to 5M rows](#does-it-scale-3-and-5-million-rows) · [Progress and stages](#what-the-server-reports-while-the-alter-runs-5m-rows) · [Failure probes](#what-happens-when-concurrent-writes-break-the-alter) · [Replication](#replication-with-a-parallel-replica-and-binlog_alter_two_phase-1000000-rows-2-writers) · [Cookbook](examples/README.md) · [Schema](#architecture-and-schema)
+
 ## Results at a glance
 
 MariaDB 11.4.13, one million seeded rows, seven changes × seven configurations × five repetitions: **245 requests, 190 successes, 55 expected error-1846 refusals, zero unexpected ALTER failures.** Four workload statements failed in a blocking foreign-key run; DDL success is not application success.
@@ -65,7 +82,7 @@ With a blocking lock (`blocking`, `copy-shared`) a write waited about as long as
 
 Workload errors during the ALTER were 0 in every cell except `add-fk` / `blocking`: 4 INSERTs hit the 10 s `lock_wait_timeout` in one run.
 
-**Progress column.** `max_progress_pct` in [alter_results.csv](results/final_20261124_195223/alter_results.csv) is the highest value of the `PROGRESS` column in `information_schema.PROCESSLIST` sampled every 250 ms. Copy-based ALTERs reach about 80–100 %; NOCOPY/INPLACE/INSTANT report 0 because they finish before a sample or do not report stage progress. Two runs record 9999.999, which is not a real percentage, so the column is only a rough progress indicator.
+**Progress column.** `max_progress_pct` in [alter_results.csv](results/final_20261124_195223/alter_results.csv) is the highest value of the `PROGRESS` column in `information_schema.PROCESSLIST` sampled every 250 ms. Copy-based ALTERs reach about 80–100 %; NOCOPY/INPLACE/INSTANT report 0 because they finish before a sample or do not report stage progress. Two runs record 9999.999, which is not a percentage but a value reported in the final `Executing` step; see [what the server reports while the ALTER runs](#what-the-server-reports-while-the-alter-runs-5m-rows).
 
 ### What we'd run on a Friday
 
@@ -80,6 +97,8 @@ Workload errors during the ALTER were 0 in every cell except `add-fk` / `blockin
 | Add foreign key, checks ON | `ALGORITHM=COPY, LOCK=NONE` | 6.01 s | 24 ms | ✅ slowest, but every row is validated |
 | Add foreign key, checks OFF | `SET SESSION foreign_key_checks=0;` then `ALGORITHM=NOCOPY, LOCK=NONE` | 1.25 s | 27 ms | ⚠️ only after you checked there are no orphan rows |
 | Add a UNIQUE index, or narrow a column | `ALGORITHM=INPLACE` or `COPY, LOCK=NONE` | — | writers not stopped | ⚠️ check the data first: online DDL lets conflicting writes in, then fails at the end (see [probes](#what-happens-when-concurrent-writes-break-the-alter)) |
+
+Watching a long ALTER: only the COPY path reports progress, and it restarts from 0% when `Enabling keys` begins, so 100% on the first stage is not the end ([details](#what-the-server-reports-while-the-alter-runs-5m-rows)).
 
 Copyable statements are in [examples/README.md](examples/README.md), for example:
 
@@ -118,20 +137,26 @@ What changes with size:
 * **Blocking now breaks the application.** At 3M and 5M a blocking ALTER outlasts the workload's 10 s `lock_wait_timeout`: writes waited the full 10 s and failed. At 3M, 6 writes failed for add-fk with each blocking lock level; at 5M, 12 for add-fk and 6 for add-index, again with each blocking lock level. With `LOCK=NONE` no write failed at any size, and the worst wait stayed at 29–31 ms.
 * **Write the clause.** At 5M, change-type *without* a clause made writes wait 1.2 s (median), while the explicit `ALGORITHM=COPY, LOCK=NONE` kept them at 29 ms.
 
-## Quick start
+## What the server reports while the ALTER runs (5M rows)
 
-Requires Docker Compose with `up --wait` support, Python 3.10+, Bash (Git Bash or WSL on Windows). Use a disposable local database: the harness drops and recreates its tables. Do not point it at production.
+During every ALTER, `run_alter.py` read `information_schema.PROCESSLIST` every 250 ms and recorded the ALTER's `STATE`, its `PROGRESS` and how many other sessions were in a `Waiting for …` state ([one file per run](results/final_5m/), `processlist_<change>_<algorithm>_r<n>.csv`; 1,947 samples in total at 5,000,000 rows).
 
-```bash
-python configure.py       # once: creates .env with a random root password
-python -m venv .venv
-source .venv/bin/activate # Git Bash on Windows: source .venv/Scripts/activate
-bash demo.sh
-```
+| Change | Algorithm | Stages reported, in order | Progress reported | Samples with a writer waiting |
+|---|---|---|---|---:|
+| change-type | `COPY, LOCK=NONE` | `copy to tmp table` (41%) → `Enabling keys` (59%) | 0 → 100% per stage | 0% (0 of 87) |
+| change-type | `COPY, LOCK=EXCLUSIVE` | same two stages | 0 → 100% per stage | 99% |
+| add-index | `COPY, LOCK=NONE` | `copy to tmp table` (38%) → `Enabling keys` (62%) → `Executing` | 0 → 100% per stage | 0% (0 of 112) |
+| add-index | `COPY, LOCK=EXCLUSIVE` | `copy to tmp table` (40%) → `Enabling keys` (60%) | 0 → 100% per stage | 98% |
+| add-index | `NOCOPY` / `INPLACE`, `LOCK=NONE` | `altering table` | **always 0%** | 0% |
+| add-fk | `COPY, LOCK=NONE` | `After create` → `copy to tmp table` | 0 → 100% | 1 sample of 262, at the start |
+| add-fk | `COPY, LOCK=EXCLUSIVE` | `copy to tmp table` | 0 → 100% | 100% |
 
-The demo generates a local random password, installs dependencies, starts MariaDB 11.4.13 and runs a small repeated comparison. Existing database volumes keep their original password: if you ran the project before and get `Access denied for user 'root'`, run `docker compose down -v` then `docker compose up -d --wait` (this deletes only the test data in the container). Full benchmark: `bash benchmark.sh` (after demo); set ROWS=1000000 for a larger dataset. Results are written to a timestamped folder. Run `python -m pip install -r requirements-dev.txt` and `python -m pytest -q` for unit tests.
+What this shows about MariaDB's progress reporting:
 
-**Tests:** 118 unit tests (`python -m pytest -q`, about 3 seconds, no database needed). They cover about 44% of the code lines from unit tests alone, and 89 to 100% of the analysis and helper scripts. The scripts that need MariaDB (`run_alter.py`, `reset_db.py`, `advanced_experiments.py`, `replication_benchmark.py`) show 0% in that run; when they were also run once against a real MariaDB, coverage was about 76%. CI also runs them end to end through `demo.sh`.
+* **Only the COPY path reports progress.** `NOCOPY` and `INPLACE` index builds stay at 0% in state `altering table` for the whole ALTER, so on those you cannot tell from the server how far along you are.
+* **Progress is per stage, not per ALTER.** A copy first fills the new table (`copy to tmp table`), then rebuilds its secondary indexes (`Enabling keys`), and the percentage restarts from 0 for the second stage, which took about 60% of the time. A progress bar at 100% after the first stage means the ALTER is less than half done. Values slightly above 100% (up to 100.9%) come from InnoDB's row-count estimate.
+* **`9999.999` is not a percentage.** It appeared once, in the last sample of a run, in state `Executing`, the short final step after the copy. Ignore it as a progress value.
+* **The lock waits, sampled.** With a blocking lock, both writers were waiting in 98–100% of the samples, i.e. for the whole ALTER. With `LOCK=NONE`, no writer was waiting in any sample except one, at the very start of an add-fk copy (state `After create`): the short metadata lock every ALTER needs to begin. The 250 ms sampling can miss waits shorter than that, which is why the latency tables above use the writers' own timings.
 
 ## Research question and method
 
@@ -177,7 +202,7 @@ An open transaction caused INSTANT to time out (error 1205) in 2.0182, 2.0155 an
 * **Sequential order.** The sweeps run in a fixed order, not randomised, so caches and background activity can affect timings (online type-change COPY ranged from 1.577 to 6.858 s at 1M).
 * **Light write load.** At most four writers; the 3M/5M runs used two. Nothing here shows behaviour under heavy production traffic, and the failure probes had only a few dozen concurrent inserts.
 * **Inserts dominate.** The workload updates and deletes only rows it inserted itself, so the online log mostly records new rows; pre-existing rows are not updated during the ALTER.
-* **Not measured:** the size of the online change buffer's temporary file, `innodb_online_alter_log_max_size` overflow, and external tools such as `pt-online-schema-change`.
+* **Not measured:** the size of the online change buffer's temporary file, `innodb_online_alter_log_max_size` overflow, the progress reporting of `CHECK TABLE`, and external tools such as `pt-online-schema-change`.
 * **Lock waits** are seen through workload latency and processlist samples every 250 ms; very short metadata-lock waits can be missed.
 * **Replication:** three repetitions per configuration, two writers, one replica on the same machine, lag sampled about every 100 ms. In the parallel-replica series, the replica threads and `binlog_alter_two_phase` were changed together, so their separate effects are not isolated.
 
